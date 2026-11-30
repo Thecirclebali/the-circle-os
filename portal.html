@@ -70,13 +70,12 @@ function render(d) {
   <div class="fwrap half"><label class="field">Téléphone / WhatsApp<input name="phone" value="${esc(p.phone || '')}"></label></div>
   <div class="fwrap half"><label class="field">Instagram<input name="instagram" value="${esc(p.instagram || '')}" placeholder="@toncompte"></label></div>
   <div class="fwrap half"><label class="field">Date de naissance<input type="date" name="birth" value="${esc(p.birth_date || '')}"></label></div>
-  <div class="fwrap half"><label class="field">Contact d’urgence (nom et lien)<input name="emName" value="${esc(splitEm(p.emergency_contact)[0])}" placeholder="Ex. Sami Ben Ali, frère"></label></div>
-  <div class="fwrap half"><label class="field">Numéro du contact d’urgence<input type="tel" name="emPhone" inputmode="tel" value="${esc(splitEm(p.emergency_contact)[1])}" placeholder="+216 …"></label></div>
+  <div class="fwrap half"><label class="field">Contact d’urgence<input type="tel" name="emPhone" inputmode="tel" value="${esc(splitEm(p.emergency_contact)[1] || p.emergency_contact || '')}" placeholder="Numéro, ex. +216 22 333 444"></label></div>
   <div class="fwrap full"><button class="btn primary" type="submit">Enregistrer</button></div></form></div>
   ${p.referral_code ? `<div class="card"><div class="head"><h2>Ton code de parrainage</h2></div><p>Partage <code>${esc(p.referral_code)}</code> : chaque ami qui s’inscrit avec ton code a une réduction, et toi tu gagnes une récompense.</p></div>` : ''}
   <p class="foot">The Circle Bali · espace privé de ${esc(p.full_name)} · ne partage pas ce lien</p>`;
   document.querySelectorAll('[data-doc]').forEach(inp => inp.onchange = () => up(inp));
-  $('info').onsubmit = async ev => { ev.preventDefault(); const f = ev.target; if (f.emName.value.trim() && !f.emPhone.value.trim()) return toast('Ajoute le numéro de ton contact d’urgence', true); const { error } = await sb.rpc('portal_update', { t: token, phone: f.phone.value, instagram: f.instagram.value, birth: f.birth.value || null, emergency: [f.emName.value.trim(), f.emPhone.value.trim()].filter(Boolean).join(' · ') }); toast(error ? 'Erreur, réessaie' : 'Infos enregistrées ✓', !!error); };
+  $('info').onsubmit = async ev => { ev.preventDefault(); const f = ev.target; const em = f.emPhone.value.trim(); if (em && em.replace(/\D/g, '').length < 8) return toast('Mets un numéro de téléphone valide pour ton contact d’urgence', true); const { error } = await sb.rpc('portal_update', { t: token, phone: f.phone.value, instagram: f.instagram.value, birth: f.birth.value || null, emergency: em }); toast(error ? 'Erreur, réessaie' : 'Infos enregistrées ✓', !!error); };
 }
 async function up(inp) {
   const f = inp.files[0]; if (!f) return; if (f.size > 15e6) return toast('Fichier trop lourd (15 Mo max)', true);
