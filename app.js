@@ -19,7 +19,8 @@ const toEur = (amt, cur) => N(amt) / rate(cur || 'EUR');
 const IDR = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(Math.round(n)) + ' Rp';
 const money = (n, cur) => cur === 'EUR' || !cur ? EUR(n) : cur === 'IDR' ? IDR(n) : NUM(Math.round(n)) + ' ' + cur;
 const J = o => esc(JSON.stringify(o));
-function toast(t, err) { const el = $('toast'); el.textContent = t; el.style.background = err ? 'var(--bad)' : ''; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
+function toast(t, err, ms = 2600) { const el = $('toast'); el.textContent = t; el.style.background = err ? 'var(--bad)' : ''; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms); }
+const SAVED_MSG = { leads: r => `${r.full_name || 'La personne'} est ajouté(e) dans le CRM (prospects, colonne « ${r.status || 'Nouveau'} »). Quand il ou elle paie : ouvrez sa fiche → « Inscrire comme participant ».`, participants: r => `${r.full_name || 'Le participant'} est ajouté(e) aux participants${r.edition_id ? ' de ' + r.edition_id : ''}.`, payments: () => 'Encaissement enregistré.', expenses: () => 'Dépense enregistrée.' };
 function openDrawer(html) { const d = $('drawer'); d.innerHTML = html; d.classList.add('on'); $('scrim').classList.add('on'); d.scrollTop = 0; }
 function closeDrawer() { $('drawer').classList.remove('on'); $('scrim').classList.remove('on'); }
 async function q(promise) { const { data, error } = await promise; if (error) { toast(error.message, true); throw error; } return data; }
@@ -137,6 +138,7 @@ async function editRow(table, row = null, defaults = {}, after = null) {
       else await q(sb.from(table).update(rec).eq(key, row[key]));
       if (sc.afterSave) await sc.afterSave({ ...(row || {}), ...rec }, row);
       done();
+      if (isNew && SAVED_MSG[table]) toast(SAVED_MSG[table](rec), false, 6000);
     } catch (e) { btn.disabled = false; btn.textContent = 'Enregistrer'; }
   };
   if (!isNew) {
@@ -363,7 +365,7 @@ function shell() {
   <nav class="bottombar"><a href="#accueil" data-k="accueil">${ICON.accueil}<span>Accueil</span></a><a href="#participants" data-k="participants">${ICON.participants}<span>Participants</span></a><button type="button" class="fabmini" data-act="fab" aria-label="Ajouter">${ICON.plus}</button><a href="#finances" data-k="finances">${ICON.finances}<span>Finances</span></a><button type="button" data-act="menu">${ICON.menu}<span>Menu</span></button></nav>
   <div class="fab-wrap"><div class="fab-menu" id="fabMenu">
     <div class="fm-h">Ajouter</div>
-    <button type="button" data-act="add" data-t="leads" data-def="${J({ status: 'Nouveau', source: 'Formulaire' })}">${ICON.crm}<span><b>Une personne</b><small>venue d’un formulaire, d’une pub, d’un DM</small></span></button>
+    <button type="button" data-act="add" data-t="leads" data-def="${J({ status: 'Nouveau', source: 'Formulaire' })}">${ICON.crm}<span><b>Un prospect</b><small>venu d’un formulaire, d’une pub, d’un DM (va dans le CRM)</small></span></button>
     <button type="button" data-act="add" data-t="participants" data-def="${J({ status: 'Confirmé', pay_currency: 'TND' })}">${ICON.participants}<span><b>Un participant</b><small>inscrit à un bootcamp</small></span></button>
     <button type="button" data-act="add" data-t="payments" data-def="paydef">${ICON.finances}<span><b>Un encaissement</b><small>paiement d’un participant</small></span></button>
     <button type="button" data-act="add" data-t="expenses" data-def="expdef">${ICON.documents}<span><b>Une dépense</b><small>formulaire complet</small></span></button>
@@ -1298,7 +1300,7 @@ function closePalette() { $('pal').hidden = true; }
 function palItems() {
   const it = [];
   NAV.forEach(([, items]) => items.forEach(([k, l]) => it.push({ g: 'Pages', t: l, s: '', ic: ICON[k], go: '#' + k })));
-  [['Ajouter une personne (formulaire, pub)', 'leads', { status: 'Nouveau', source: 'Formulaire' }], ['Ajouter un participant', 'participants', { status: 'Confirmé', pay_currency: 'TND' }], ['Ajouter un encaissement', 'payments', 'paydef'], ['Ajouter une dépense', 'expenses', 'expdef'], ['Retrait, change ou virement', 'transfers', 'trdef'], ['Note d’édition', 'edition_journal', 'jdef'], ['Nouvelle tâche', 'tasks', { owner: 'Les deux' }]].forEach(([t, tb, def]) => it.push({ g: 'Actions', t, s: '', ic: ICON.plus, add: [tb, def] }));
+  [['Ajouter un prospect (formulaire, pub) → CRM', 'leads', { status: 'Nouveau', source: 'Formulaire' }], ['Ajouter un participant', 'participants', { status: 'Confirmé', pay_currency: 'TND' }], ['Ajouter un encaissement', 'payments', 'paydef'], ['Ajouter une dépense', 'expenses', 'expdef'], ['Retrait, change ou virement', 'transfers', 'trdef'], ['Note d’édition', 'edition_journal', 'jdef'], ['Nouvelle tâche', 'tasks', { owner: 'Les deux' }]].forEach(([t, tb, def]) => it.push({ g: 'Actions', t, s: '', ic: ICON.plus, add: [tb, def] }));
   S.cache.editions.filter(e => !e.hidden).forEach(e => it.push({ g: 'Éditions', t: `${e.skill} · ${fmtD(e.start_date)}`, s: e.id, ic: ICON.editions, go: '#edition/' + e.id }));
   S.cache.participants.forEach(p => it.push({ g: 'Participants & alumni', t: p.full_name, s: `${p.edition_id}${p.phone ? ' · ' + p.phone : ''}`, ic: ICON.participants, part: p.id, k: `${p.email || ''} ${p.referral_code || ''}` }));
   (S.cache.leads || []).forEach(l => it.push({ g: 'Prospects', t: l.full_name, s: `${l.status}${l.phone ? ' · ' + l.phone : ''}`, ic: ICON.crm, edit: ['leads', l.id], k: l.email }));
