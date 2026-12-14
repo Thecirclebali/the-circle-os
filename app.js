@@ -204,15 +204,15 @@ function edStats(id, D) {
   const pays = D.pays.filter(x => x.edition_id === id), exps = (D.split || D.exps).filter(x => owner(x) === id), rawExps = D.exps.filter(x => x.edition_id === id);
   const prepaid = exps.filter(x => x.edition_id !== id && x.type !== 'Frais fondateurs'), byOthers = (D.split || D.exps).filter(x => x.edition_id === id && x.funded_by && x.funded_by !== id);
   const enc = sum(pays, x => x.eur_final); /* l’avoir d’un participant reporté compte dans ce bootcamp ; à la prochaine édition il ne paie que le reste */
-  const attendu = sum(parts.filter(b => b.p.status !== 'Reporté'), b => b.due), reste = sum(parts, b => b.reste);
-  const costs = exps.filter(x => x.type !== 'Frais fondateurs'), adv = exps.filter(x => x.type === 'Frais fondateurs');
+  const attendu = sum(parts, b => b.due), reste = sum(parts, b => b.reste);
+  const costs = exps.filter(x => x.type !== 'Frais fondateurs' && x.edition_id === id), adv = exps.filter(x => x.type === 'Frais fondateurs');
   const couts = sum(costs, x => x.amount_eur);
   const avY = sum(adv.filter(x => x.founder === 'Youssef'), x => x.amount_eur), avN = sum(adv.filter(x => x.founder === 'Nahed'), x => x.amount_eur), avX = sum(adv.filter(x => !x.founder), x => x.amount_eur);
   const budget = sum(D.budget.filter(b => b.edition_id === id), b => b.amount_eur);
   const pct = (N(S.settings.investissement_pct) || 0) / 100;
   const prep = sum(prepaid, x => x.amount_eur);
   /* Règle (Nahed) : ce qui est payé avec l'argent de ce bootcamp pour les suivants (pub, acomptes) est retiré ici, et compte dans l'investissement gardé */
-  const split = after => { const res = after + prep; const invest = res > 0 ? Math.max(res * pct, prep) : prep, gain = res - invest; return { res, invest, prep, gain, part: gain / 2, resteY: gain / 2 - avY - avX / 2, resteN: gain / 2 - avN - avX / 2 }; };
+  const split = res => { const invest = res > 0 ? Math.max(res * pct, prep) : prep, gain = res - invest; return { res, invest, prep, gain, part: gain / 2, resteY: gain / 2 - avY - avX / 2, resteN: gain / 2 - avN - avX / 2 }; };
   const tr = (D.transfers || []).filter(t => t.edition_id === id && t.from_amount != null && t.to_amount != null);
   const fraisChange = sum(tr, t => toEur(t.from_amount, t.from_currency) - toEur(t.to_amount, t.to_currency));
   const now = split(enc - couts - fraisChange);
@@ -318,7 +318,7 @@ function gainTable(st, title = 'Calcul du gain') {
   const row = (l, a, b, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="n">${a}</td><td class="n">${b}</td></tr>`;
   return `<div class="card"><div class="head"><h2>${title}</h2><span class="muted">Investissement gardé : ${pc} % (modifiable dans Réglages)</span></div><div class="table-wrap"><table class="gain"><thead><tr><th></th><th class="n">Aujourd’hui</th><th class="n">Si tout est payé</th></tr></thead><tbody>
   ${row('Argent encaissé (réel, après remboursements)', EUR(st.enc), EUR(st.enc + st.reste))}
-  ${row('Dépenses du bootcamp' + (st.budget > st.couts ? ' <span class="muted">(prévision = budget prévu)</span>' : ''), '− ' + EUR(st.couts - g.prep), '− ' + EUR(st.coutsPrev - p.prep))}
+  ${row('Dépenses du bootcamp' + (st.budget > st.couts ? ' <span class="muted">(prévision = budget prévu)</span>' : ''), '− ' + EUR(st.couts), '− ' + EUR(st.coutsPrev))}
   ${st.byOthers && st.byOthers.length ? row(`<span class="muted">déjà payé par un bootcamp précédent, non compté ici : ${EUR(sum(st.byOthers, x => x.amount_eur))}</span>`, '', '') : ''}
   ${st.fraisChange ? row('Pertes de change et retraits <span class="muted">(calculées depuis les transferts)</span>', '− ' + EUR(st.fraisChange), '− ' + EUR(st.fraisChange)) : ''}
   ${row('<b>Résultat</b>', `<b>${EUR(g.res)}</b>`, `<b>${EUR(p.res)}</b>`, 'sep')}
@@ -948,7 +948,7 @@ V.edition = async id => {
   let body = '';
   if (edTab === 'resume') {
     const cats = {}; s.costs.forEach(x => cats[x.category] = (cats[x.category] || 0) + N(x.amount_eur));
-    body = `<div class="grid g4">${kpi('Participants', `${s.active.length} / ${e.capacity}`, s.parts.length - s.active.length ? `${s.parts.length - s.active.length} absent(s) : exclu, annulé ou reporté` : '')}${kpi('Encaissé', EUR(s.enc), `sur ${EUR(s.attendu)} attendus · reste ${EUR(s.reste)}`)}${kpi('Dépenses', EUR(s.couts), `${EUR(s.couts / (s.active.length || 1))} par participant${s.budget ? ` · budget ${EUR(s.budget)}` : ''}`)}${kpi('Gain chacun aujourd’hui', EUR(s.now.part), `prévu : ${EUR(s.prev.part)}`)}</div>
+    body = `<div class="grid g4">${kpi('Participants', `${s.active.length} / ${e.capacity}`, s.parts.length - s.active.length ? `${s.parts.length - s.active.length} absent(s) : exclu, annulé ou reporté` : '')}${kpi('Encaissé', EUR(s.enc), `sur ${EUR(s.attendu)} attendus · reste ${EUR(s.reste)}`)}${kpi('Dépenses du bootcamp', EUR(s.couts), `${EUR(s.couts / (s.active.length || 1))} par participant${s.prepaid.length ? ` · + ${EUR(sum(s.prepaid, x => x.amount_eur))} avancés pour les prochains` : ''}`)}${kpi('Gain chacun aujourd’hui', EUR(s.now.part), `prévu : ${EUR(s.prev.part)}`)}</div>
     <div class="split"><div>${gainTable(s)}${controle(id, D)}</div><div class="card"><div class="head"><h2>Encaissement par participant</h2></div>${payBars(s.parts)}
     <div class="head" style="margin-top:12px"><h2>Dépenses par catégorie</h2></div>${catChart(cats)}
     <div class="head" style="margin-top:12px"><h2>Dernières notes</h2><button class="btn sm" type="button" data-act="tab" data-v="journal">Tout le journal</button></div>${journalFeed(journal.slice(0, 4))}</div></div>`;
