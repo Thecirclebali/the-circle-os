@@ -203,7 +203,7 @@ function edStats(id, D) {
   const owner = x => x.funded_by || x.edition_id;
   const pays = D.pays.filter(x => x.edition_id === id), exps = (D.split || D.exps).filter(x => owner(x) === id), rawExps = D.exps.filter(x => x.edition_id === id);
   const prepaid = exps.filter(x => x.edition_id !== id && x.type !== 'Frais fondateurs'), byOthers = (D.split || D.exps).filter(x => x.edition_id === id && x.funded_by && x.funded_by !== id);
-  const enc = sum(pays.filter(x => !repIds.includes(x.participant_id)), x => x.eur_final);
+  const enc = sum(pays, x => x.eur_final); /* l’avoir d’un participant reporté compte dans ce bootcamp ; à la prochaine édition il ne paie que le reste */
   const attendu = sum(parts.filter(b => b.p.status !== 'Reporté'), b => b.due), reste = sum(parts, b => b.reste);
   const costs = exps.filter(x => x.type !== 'Frais fondateurs'), adv = exps.filter(x => x.type === 'Frais fondateurs');
   const couts = sum(costs, x => x.amount_eur);
@@ -329,7 +329,7 @@ function gainTable(st, title = 'Calcul du gain') {
   ${row('<b>Youssef : reste à toucher</b>', `<b class="${g.resteY < 0 ? 'neg' : ''}">${EUR(g.resteY)}</b>`, `<b>${EUR(p.resteY)}</b>`, 'hl')}
   ${row('Nahed : déjà pris', '− ' + EUR(st.avN + st.avX / 2), '− ' + EUR(st.avN + st.avX / 2))}
   ${row('<b>Nahed : reste à toucher</b>', `<b class="${g.resteN < 0 ? 'neg' : ''}">${EUR(g.resteN)}</b>`, `<b>${EUR(p.resteN)}</b>`, 'hl')}
-  </tbody></table></div>${st.avoirs ? `<p class="muted">${EUR(st.avoirs)} payés par ${st.reported.map(b => esc(b.p.full_name)).join(', ')} (reporté) : gardés pour une prochaine édition, non comptés ici.</p>` : ''}${st.avX ? `<p class="muted">${EUR(st.avX)} d’avances sans fondateur indiqué : comptées moitié-moitié.</p>` : ''}<p class="muted">« Déjà pris » = dépenses de type « Avance sur gain » (argent de The Circle utilisé pour un fondateur). Un montant négatif veut dire que la personne a pris plus que sa part pour l’instant.</p></div>`;
+  </tbody></table></div>${st.avoirs ? `<p class="muted">${EUR(st.avoirs)} payés par ${st.reported.map(b => esc(b.p.full_name)).join(', ')} (reporté) : comptés dans ce bootcamp : à sa prochaine édition, il ne paiera que le reste.</p>` : ''}${st.avX ? `<p class="muted">${EUR(st.avX)} d’avances sans fondateur indiqué : comptées moitié-moitié.</p>` : ''}<p class="muted">« Déjà pris » = dépenses de type « Avance sur gain » (argent de The Circle utilisé pour un fondateur). Un montant négatif veut dire que la personne a pris plus que sa part pour l’instant.</p></div>`;
 }
 
 /* ---------- Layout ---------- */
@@ -965,7 +965,7 @@ V.edition = async id => {
 };
 function payBars(parts) {
   if (!parts.length) return '<div class="empty-state">Aucun participant</div>';
-  return `<div class="paybars">${parts.sort((a, b) => a.pct - b.pct).map(b => `<button type="button" class="paybar click" data-act="part" data-id="${b.p.id}"><div class="pb-head"><b>${esc(b.p.full_name)}</b>${INACTIVE.includes(b.p.status) ? pill(b.p.status, 'bad') : b.p.status === 'Reporté' ? pill('Reporté', 'warn') : ''}<span class="num">${EUR(b.net)} / ${EUR(b.due)}</span></div>${pbar(b.pct)}<div class="pb-foot">${b.p.status === 'Reporté' ? `<span class="warn-t">${EUR(b.net)} gardés pour une prochaine édition</span>` : b.reste > 1 ? `<span class="warn-t">Manque ${EUR(b.reste)}</span>` : '<span class="good-t">Soldé</span>'}${b.refund ? ` · remboursé ${EUR(b.refund)}` : ''} · ${b.pays.length} versement(s)</div></button>`).join('')}</div>`;
+  return `<div class="paybars">${parts.sort((a, b) => a.pct - b.pct).map(b => `<button type="button" class="paybar click" data-act="part" data-id="${b.p.id}"><div class="pb-head"><b>${esc(b.p.full_name)}</b>${INACTIVE.includes(b.p.status) ? pill(b.p.status, 'bad') : b.p.status === 'Reporté' ? pill('Reporté', 'warn') : ''}<span class="num">${EUR(b.net)} / ${EUR(b.due)}</span></div>${pbar(b.pct)}<div class="pb-foot">${b.p.status === 'Reporté' ? `<span class="warn-t">${EUR(b.net)} en avoir : à sa prochaine édition il ne paiera que le reste</span>` : b.reste > 1 ? `<span class="warn-t">Manque ${EUR(b.reste)}</span>` : '<span class="good-t">Soldé</span>'}${b.refund ? ` · remboursé ${EUR(b.refund)}` : ''} · ${b.pays.length} versement(s)</div></button>`).join('')}</div>`;
 }
 function payTable(pays, pn) {
   return `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Participant</th><th>Type</th><th>Compte</th><th class="n">Montant</th><th class="n">En euros</th><th></th></tr></thead><tbody>${pays.map(x => `<tr class="click" data-act="edit" data-t="payments" data-id="${x.id}"><td>${fmtD(x.paid_on)}</td><td>${esc(pn(x.participant_id))}</td><td>${x.kind === 'Remboursement' ? pill('Remboursement', 'bad') : esc(x.method || 'Paiement')}</td><td>${esc(x.account || '—')}</td><td class="n">${NUM(x.amount)} ${x.currency}</td><td class="n">${EUR(x.eur_final)}${x.currency !== 'EUR' ? `<div class="muted">${x.eur_received != null ? 'réel' : 'estimé'}</div>` : ''}</td><td>${x.proof_path ? pill('Preuve', 'good') : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty-state">Aucun encaissement</td></tr>'}</tbody></table></div>`;
