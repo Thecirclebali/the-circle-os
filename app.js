@@ -98,6 +98,8 @@ async function upload(file, folder) {
   await q(sb.storage.from('documents').upload(path, file));
   return path;
 }
+async function docLib() { if (!S.docLib) S.docLib = await q(sb.from('documents').select('id,audience,name,file_path').not('file_path', 'is', null).order('name')); return S.docLib; }
+const docChips = list => list.length ? `<div class="docchips">${list.map(d => `<button class="btn sm" type="button" data-act="file" data-path="${esc(d.file_path)}">${esc(d.name)}</button>`).join('')}</div>` : '<p class="muted">Aucun document joint pour l’instant (rubrique Documents).</p>';
 async function openFile(path) {
   const w = window.open('', '_blank');
   const d = await q(sb.storage.from('documents').createSignedUrl(path, 600));
@@ -134,7 +136,7 @@ async function editRow(table, row = null, defaults = {}, after = null) {
       }
       if (isNew) Object.keys(defaults).forEach(k => { if (!(k in rec) && !sc.fields.some(f => f[0] === k)) rec[k] = defaults[k]; });
       if ('tranche_no' in rec && rec.tranche_no) rec.tranche_no = Number(rec.tranche_no);
-      if (table === 'documents') rec.updated_at = new Date().toISOString();
+      if (table === 'documents') { rec.updated_at = new Date().toISOString(); S.docLib = null; }
       if (isNew) await q(sb.from(table).insert(rec));
       else await q(sb.from(table).update(rec).eq(key, row[key]));
       if (sc.afterSave) await sc.afterSave({ ...(row || {}), ...rec }, row);
@@ -952,6 +954,7 @@ V.editions = async () => {
 
 let edTab = 'resume';
 V.edition = async id => {
+  const lib = await docLib();
   const D = await loadData();
   const s = edStats(id, D), e = s.ed; S.ctxEdition = id;
   const [journal, incidents] = await Promise.all([q(sb.from('edition_journal').select('*').eq('edition_id', id).order('happened_on', { ascending: false })), q(sb.from('incidents').select('*').eq('edition_id', id).order('occurred_on', { ascending: false }))]);
@@ -963,7 +966,7 @@ V.edition = async id => {
   if (edTab === 'resume') {
     const cats = {}; s.costs.forEach(x => cats[x.category] = (cats[x.category] || 0) + N(x.amount_eur));
     body = `<div class="grid g4">${kpi('Participants', `${s.active.length} / ${e.capacity}`, s.parts.length - s.active.length ? `${s.parts.length - s.active.length} absent(s) : exclu, annulé ou reporté` : '')}${kpi('Encaissé', EUR(s.enc), `sur ${EUR(s.attendu)} attendus · reste ${EUR(s.reste)}`)}${kpi('Dépenses du bootcamp', EUR(s.couts), `${EUR(s.couts / (s.active.length || 1))} par participant${s.prepaid.length ? ` · + ${EUR(sum(s.prepaid, x => x.amount_eur))} avancés pour les prochains` : ''}`)}${kpi('Gain chacun aujourd’hui', EUR(s.now.part), `prévu : ${EUR(s.prev.part)}`)}</div>
-    <div class="split"><div>${gainTable(s)}${controle(id, D)}</div><div class="card"><div class="head"><h2>Encaissement par participant</h2></div>${payBars(s.parts)}
+    <div class="split"><div>${gainTable(s)}${controle(id, D)}<div class="card"><div class="head"><h2>Documents de l’édition</h2><a class="more" href="#documents">Tous les documents</a></div><p class="muted">Kit d’avant-départ, checklists, fiche urgences, rapport d’incident, évaluation et satisfaction.</p>${docChips(lib.filter(d => d.audience === 'Édition'))}<h3 style="margin-top:10px">À faire signer aux participants</h3>${docChips(lib.filter(d => d.audience === 'Participants'))}</div></div><div class="card"><div class="head"><h2>Encaissement par participant</h2></div>${payBars(s.parts)}
     <div class="head" style="margin-top:12px"><h2>Dépenses par catégorie</h2></div>${catChart(cats)}
     <div class="head" style="margin-top:12px"><h2>Dernières notes</h2><button class="btn sm" type="button" data-act="tab" data-v="journal">Tout le journal</button></div>${journalFeed(journal.slice(0, 4))}</div></div>`;
   }
@@ -1023,6 +1026,7 @@ V.participants = async () => {
 };
 async function participantDetail(id) {
   await ensureLookups();
+  const lib = await docLib();
   const [p, docs, files, allPays] = await Promise.all([
     q(sb.from('participants').select('*').eq('id', id).single()),
     q(sb.from('participant_documents').select('*').eq('participant_id', id)),
@@ -1044,6 +1048,7 @@ async function participantDetail(id) {
   <div class="inline"><input readonly value="${esc(portalUrl(p))}" id="portalUrl" aria-label="Lien de l’espace personnel"><button class="btn sm" type="button" data-act="copyportal">Copier</button><button class="btn sm primary" type="button" data-act="sendportal" data-id="${id}">Vérifier et envoyer</button></div></div>
   <div class="sub-section"><div class="head"><h3>Fichiers personnels</h3><button class="btn sm primary" type="button" data-act="add" data-t="participant_files" data-def="${J({ participant_id: id })}" data-back="${back}">+ Joindre un fichier</button></div>
   <div class="list">${files.map(f => `<div class="row"><div class="grow click" data-act="file" data-path="${esc(f.file_path)}"><b>${esc(f.doc_type)}</b><div class="sub">${esc(f.file_name || f.file_path.split('/').pop())} · ${fmtD((f.uploaded_at || '').slice(0, 10))}${f.notes ? ' · ' + esc(f.notes) : ''}</div></div><button class="btn sm" type="button" data-act="file" data-path="${esc(f.file_path)}">Ouvrir</button><button class="btn sm" type="button" data-act="edit" data-t="participant_files" data-id="${f.id}" data-back="${back}">Modifier</button></div>`).join('') || '<div class="empty-state">Aucun fichier joint (contrat, passeport, billets…)</div>'}</div>
+  <h3 style="margin-top:12px">Modèles à lui envoyer et faire signer</h3>${docChips(lib.filter(d => d.audience === 'Participants'))}
   <h3 style="margin-top:12px">Dossier (cliquez pour cocher si reçu sans fichier)</h3>
   <div class="docgrid">${DOC_TYPES.map(d => `<button type="button" class="docbtn ${got.has(d) ? 'ok' : ''}" data-act="doc" data-doc="${esc(d)}" data-id="${id}">${esc(d)}<span>${files.some(f => f.doc_type === d) ? 'Fichier joint' : got.has(d) ? 'Reçu' : 'Manquant'}</span></button>`).join('')}</div></div>
   <div class="sub-section"><div class="head"><h3>Informations</h3><button class="btn sm" type="button" data-act="edit" data-t="participants" data-id="${id}" data-back="${back}">Modifier la fiche</button></div>
@@ -1155,7 +1160,8 @@ function simpleList(table, title, sub, cols, order = 'created_at', asc = false, 
   };
 }
 V.partenaires = simpleList('partners', 'Partenaires', 'Coachs, villa, prestataires.', [['Type', r => pill(r.type, 'mute')], ['Nom', r => `<b>${esc(r.name)}</b><div class="muted">${esc(r.role || '')}</div>`], ['Contact', r => esc(r.contact || '')], ['Prix', r => esc(r.price || '')], ['Contrat', r => r.contract_signed ? pill('Signé', 'good') : pill('Non signé', 'warn')]], 'type', true, r => r.status !== 'Retiré', { type: 'Prestataire' });
-V.documents = simpleList('documents', 'Documents', 'Bibliothèque rangée par destinataire. Joignez le fichier quand il est prêt.', [['Pour', r => pill(r.audience, 'mute')], ['Document', r => esc(r.name)], ['État', r => pill(r.status, r.status === 'Prête' ? 'good' : 'warn')], ['Fichier', r => r.file_path ? pill('Joint', 'good') : '<span class="muted">—</span>']], 'audience', true, () => true, { audience: 'Interne', status: 'À rédiger' });
+{ const base = V.partenaires; V.partenaires = async () => { const html = await base(), lib = await docLib(); return html + `<div class="card"><div class="head"><h2>Contrats et accords types</h2><a class="more" href="#documents">Tous les documents</a></div>${docChips(lib.filter(d => d.audience === 'Partenaires'))}</div>`; }; }
+V.documents = simpleList('documents', 'Documents', 'Bibliothèque rangée par destinataire. Joignez le fichier quand il est prêt.', [['Pour', r => pill(r.audience, 'mute')], ['Document', r => `<b>${esc(r.name)}</b>${r.notes ? `<div class="muted">${esc(r.notes)}</div>` : ''}`], ['État', r => pill(r.status, r.status === 'Prête' ? 'good' : 'warn')], ['Fichier', r => r.file_path ? `<button class="btn sm primary" type="button" data-act="file" data-path="${esc(r.file_path)}">Ouvrir</button>` : '<span class="muted">—</span>']], 'audience', true, () => true, { audience: 'Interne', status: 'À rédiger' });
 V.securite = simpleList('incidents', 'Sécurité', "Incidents (accès réservé à l'équipe). Urgences Bali : 112 · police 110 · ambulance 118 / 119 · BIMC Kuta +62 361 761263 · Siloam +62 361 779900.", [['Date', r => fmtD(r.occurred_on)], ['Bootcamp', r => esc(r.edition_id || 'Été 2026 / hors édition')], ['Type', r => pill(r.type, 'bad')], ['Faits', r => esc(r.description)], ['Décision', r => esc(r.decision || '')], ['Statut', r => pill(r.status, r.status === 'Clos' ? 'good' : 'warn')]], 'occurred_on', false, () => true, { occurred_on: today(), status: 'Ouvert' });
 V.pilotage = async () => {
   setHead('Tâches & décisions', 'Toutes les tâches et le journal des décisions.', `<button class="btn" type="button" data-act="add" data-t="decisions" data-def="${J({ decided_on: today() })}">+ Décision</button><button class="btn primary" type="button" data-act="add" data-t="tasks" data-def="${J({ owner: 'Les deux' })}">+ Tâche</button>`);

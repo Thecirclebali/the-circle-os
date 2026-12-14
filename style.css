@@ -372,3 +372,4 @@ tr.hl td{background:var(--accent-soft)}
 .hi{display:flex;gap:10px;font-size:13px;padding:6px 8px;border-radius:8px}.hi:nth-child(odd){background:var(--surface-2)}
 .hi .sd{color:var(--muted);flex:none;width:110px;font-size:12px}
 #portalMsg{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface-2);color:var(--ink);font-size:14px;line-height:1.45}
+.docchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
