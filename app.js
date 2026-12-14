@@ -64,6 +64,7 @@ const SCHEMAS = {
   referral_rewards: { title: 'Récompense de parrainage', fields: [['referrer_id', 'Parrain', 'participant', 1], ['referred_participant_id', 'Filleul inscrit', 'participant'], ['referred_name', 'Nom du filleul', 'text'], ['amount_eur', 'Montant (€)', 'number', 1], ['status', 'Statut', 'select', 1, ['À verser', 'Versé', 'Déduit du prochain bootcamp', 'Annulé']], ['paid_on', 'Versé le', 'date'], ['notes', 'Notes', 'textarea']] },
   club_events: { title: 'Événement du Circle Club', fields: [['title', 'Titre', 'text', 1], ['event_on', 'Date', 'date'], ['kind', 'Type', 'select', 1, ['Live en ligne', 'Meetup Tunis', 'Meetup Bali', 'Réunion annuelle', 'Afterwork', 'Masterclass alumni', 'Autre']], ['place', 'Lieu', 'text'], ['link', 'Lien (live, inscription)', 'text'], ['attendees', 'Participants (nombre)', 'number'], ['notes', 'Notes', 'textarea']] },
   transfers: { title: 'Retrait, change ou virement', fields: [['kind', 'Type', 'select', 1, ['Retrait espèces', 'Change de devises', 'Virement interne', 'Dépôt espèces']], ['done_on', 'Date', 'date'], ['edition_id', 'Bootcamp', 'edition'], ['from_account', 'Sorti de', 'account'], ['from_amount', 'Montant sorti', 'number'], ['from_currency', 'Devise sortie', 'select', 1, CURR], ['to_account', 'Arrivé sur', 'account'], ['to_amount', 'Montant arrivé', 'number'], ['to_currency', 'Devise arrivée', 'select', 1, CURR], ['file', 'Reçu / capture', 'file', 0, 'file_path'], ['notes', 'Notes', 'textarea']] },
+  cost_benchmarks: { title: 'Repère de coût', fields: [['poste', 'Poste', 'text', 1], ['category', 'Catégorie de dépense', 'select', 0, EXP_CATS], ['kind', 'Type', 'select', 1, [['fixe', 'Fixe (prix connu)'], ['variable', 'Variable (fourchette)']]], ['unit', 'Unité', 'select', 1, ['par bootcamp', 'par personne', 'par mois', 'par trimestre']], ['amount_min', 'Montant (ou minimum)', 'number', 1], ['amount_max', 'Maximum (si variable)', 'number'], ['currency', 'Devise', 'select', 1, CURR], ['skill', 'Seulement pour', 'select', 0, ['', 'E-commerce', 'Trading']], ['sort', 'Ordre', 'number'], ['notes', 'D’où vient ce chiffre', 'textarea']] },
   cash_checks: { title: 'Solde réel de l’argent du bootcamp', fields: [['edition_id', 'Bootcamp', 'edition', 1], ['checked_on', 'Date', 'date', 1], ['amount_eur', 'Argent réellement disponible, tous comptes confondus (€)', 'number', 1], ['notes', 'Notes', 'text']] },
   cash_counts: { title: 'Comptage de caisse', fields: [['account', 'Caisse', 'account', 1], ['counted_on', 'Date', 'date', 1], ['amount', 'Montant compté (dans la devise de la caisse)', 'number', 1], ['notes', 'Notes', 'text']] },
   accounts: { title: 'Compte', key: 'name', fields: [['name', 'Nom du compte', 'text', 1], ['holder', 'Titulaire', 'text'], ['currency', 'Devise', 'text'], ['notes', 'Notes', 'textarea'], ['sort', 'Ordre', 'number']] }
@@ -175,13 +176,13 @@ SCHEMAS.leads.extra = async row => `<div class="sub-section"><h3>Inscription</h3
 /* ---------- Données & calculs financiers ---------- */
 async function loadData() {
   await ensureLookups();
-  const [parts, pays0, exps0, lines, budget, transfers, counts, sched, checks] = await Promise.all([
+  const [parts, pays0, exps0, lines, budget, transfers, counts, sched, checks, bench] = await Promise.all([
     load('participants', 'full_name', true), load('payments', 'paid_on'), load('expenses', 'spent_on'),
     q(sb.from('expense_lines').select('*')), q(sb.from('edition_budget_lines').select('*')),
-    q(sb.from('transfers').select('*').order('done_on', { ascending: false, nullsFirst: false })), q(sb.from('cash_counts').select('*').order('counted_on', { ascending: false })), q(sb.from('payment_schedule').select('*').order('due_on')), q(sb.from('cash_checks').select('*').order('checked_on', { ascending: false }).order('created_at', { ascending: false }))
+    q(sb.from('transfers').select('*').order('done_on', { ascending: false, nullsFirst: false })), q(sb.from('cash_counts').select('*').order('counted_on', { ascending: false })), q(sb.from('payment_schedule').select('*').order('due_on')), q(sb.from('cash_checks').select('*').order('checked_on', { ascending: false }).order('created_at', { ascending: false })), q(sb.from('cost_benchmarks').select('*').order('sort'))
   ]);
   const pays = pays0.filter(x => x.kind !== 'Annulé'), exps = exps0.filter(x => !x.cancelled); const split = explode(exps, lines); S.cache.payments = pays; S.cache.expenses = exps;
-  return { eds: S.cache.editions, parts, pays, exps, split, lines, budget, transfers, counts, sched, checks };
+  return { eds: S.cache.editions, parts, pays, exps, split, lines, budget, transfers, counts, sched, checks, bench };
 }
 const INACTIVE = ['Exclu', 'Annulé'];
 function partBal(p, pays) {
@@ -481,6 +482,19 @@ async function quickSave() {
 
 /* ---------- Budget prévu / réel ---------- */
 const BUDGET_MAP = { 'Visas C9 + coach': ['Visas'], 'Surf, meet-ups, pick-ups': ['Surf & activités', 'Événements & meetups', 'Transport'], 'Courses maison': ['Courses maison', 'Petites dépenses'] };
+/* Repères de coûts pour le prévisionnel (coûts réels des éditions passées) */
+function benchCard(s, D) {
+  const rows = (D.bench || []).filter(b => !b.skill || b.skill === s.ed.skill);
+  const n = S.benchN || s.ed.capacity || 10;
+  const mult = b => b.unit === 'par personne' ? n : b.unit === 'par mois' ? 1 : b.unit === 'par trimestre' ? 1 / 3 : 1;
+  const calc = b => { const lo = toEur(N(b.amount_min), b.currency) * mult(b), hi = toEur(N(b.amount_max ?? b.amount_min), b.currency) * mult(b); return { lo, hi }; };
+  const tot = rows.reduce((t, b) => { const c = calc(b); t.lo += c.lo; t.hi += c.hi; return t; }, { lo: 0, hi: 0 });
+  const fmt = b => { const u = b.currency === 'EUR' ? EUR : (v => money(v, b.currency)); return b.amount_max != null && N(b.amount_max) !== N(b.amount_min) ? `${u(b.amount_min)} à ${u(b.amount_max)}` : u(b.amount_min); };
+  return `<div class="card"><div class="head"><h2>Repères pour le prévisionnel</h2><label class="inline muted">Participants <input type="number" min="1" value="${n}" data-var="benchN" style="width:70px"></label><button class="btn sm" type="button" data-act="add" data-t="cost_benchmarks" data-def="${J({ kind: 'variable', unit: 'par bootcamp', currency: 'EUR', sort: 100 })}">+ Repère</button></div>
+  <p class="muted">Coûts réels des éditions passées. Fixe = prix connu ; variable = fourchette entre le plus bas et le plus haut déjà payés. Cliquez une ligne pour la corriger.</p>
+  <div class="table-wrap"><table><thead><tr><th>Poste</th><th>Type</th><th>Prix</th><th class="n">Pour ${n} pers.</th></tr></thead><tbody>${rows.map(b => { const c = calc(b); return `<tr class="click" data-act="edit" data-t="cost_benchmarks" data-id="${b.id}"><td><b>${esc(b.poste)}</b>${b.notes ? `<div class="sub">${esc(b.notes)}</div>` : ''}</td><td>${pill(b.kind === 'fixe' ? 'fixe' : 'variable', b.kind === 'fixe' ? 'good' : 'warn')}</td><td>${fmt(b)} <span class="muted">${esc(b.unit)}</span></td><td class="n">${Math.round(c.lo) === Math.round(c.hi) ? EUR(c.lo) : `${EUR(c.lo)} – ${EUR(c.hi)}`}</td></tr>`; }).join('')}</tbody>
+  <tfoot><tr><td colspan="3"><b>Total d’une édition</b></td><td class="n"><b>${EUR(tot.lo)} – ${EUR(tot.hi)}</b></td></tr></tfoot></table></div></div>`;
+}
 function budgetVsReal(s, D) {
   const P = postes(s.ed.id, D);
   const copy = `<div class="inline"><select id="cbFrom">${D.eds.filter(e => e.id !== s.ed.id && D.budget.some(b => b.edition_id === e.id)).map(e => `<option value="${e.id}">${esc(e.skill)} · ${e.id}</option>`).join('')}</select><button class="btn sm" type="button" data-act="copybudget" data-id="${s.ed.id}">Copier ces postes ici</button></div>`;
@@ -959,7 +973,7 @@ V.edition = async id => {
   if (edTab === 'journal') body = `<div class="card"><div class="head"><h2>Journal de l’édition</h2><button class="btn primary sm" type="button" data-act="add" data-t="edition_journal" data-def="jdef">+ Note</button></div><p class="muted">Remarques, problèmes, contenu filmé (avec le lien Drive), changements, retours des participants.</p>${journalFeed(journal)}</div>`;
   if (edTab === 'bilan') body = bilanHtml(id, D, journal, incidents);
   if (edTab === 'incidents') body = `<div class="card"><div class="head"><h2>Incidents</h2><button class="btn primary sm" type="button" data-act="add" data-t="incidents" data-def="${J({ edition_id: id, occurred_on: today(), status: 'Ouvert' })}">+ Incident</button></div><div class="list">${incidents.map(x => `<button type="button" class="row click" data-act="edit" data-t="incidents" data-id="${x.id}"><span class="stripe ${x.status === 'Clos' ? '' : 'bad'}"></span><div class="grow"><div><b>${esc(x.type)}</b> · ${fmtD(x.occurred_on)} ${pill(x.status, x.status === 'Clos' ? 'good' : 'warn')}</div><div class="sub">${esc(x.description)}</div>${x.decision ? `<div class="sub">Décision : ${esc(x.decision)}</div>` : ''}</div></button>`).join('') || '<div class="empty-state">Aucun incident</div>'}</div></div>`;
-  if (edTab === 'budget') body = budgetVsReal(s, D);
+  if (edTab === 'budget') body = budgetVsReal(s, D) + benchCard(s, D);
 
   return `<div class="tabs page-tabs"><label class="tabctx sel"><span class="dotc ${statusClass(e.status)}"></span><select data-go="edition" aria-label="Changer de bootcamp">${D.eds.filter(x => !x.hidden).map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.skill)} · ${fmtD(x.start_date)}</option>`).join('')}</select></label>${tabs.map(([k, l]) => `<button type="button" data-act="tab" data-v="${k}" class="${edTab === k ? 'on' : ''}">${l}</button>`).join('')}</div>${body}`;
 };
@@ -1284,6 +1298,7 @@ document.addEventListener('change', async e => {
   if (v === 'crmEdition') crmEdition = e.target.value;
   if (v === 'finEdition') { finEdition = e.target.value; if (finTab === 'gain' && finEdition) S.gainEd = finEdition; }
   if (v === 'expCat') expCat = e.target.value;
+  if (v === 'benchN') S.benchN = Math.max(1, Number(e.target.value) || 1);
   route();
 });
 let annT;
