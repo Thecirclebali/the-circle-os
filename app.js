@@ -200,7 +200,9 @@ function edStats(id, D) {
   const active = parts.filter(b => !INACTIVE.includes(b.p.status) && b.p.status !== 'Reporté');
   const reported = parts.filter(b => b.p.status === 'Reporté'), repIds = reported.map(b => b.p.id);
   const avoirs = sum(reported, b => b.net);
-  const pays = D.pays.filter(x => x.edition_id === id), exps = (D.split || D.exps).filter(x => x.edition_id === id), rawExps = D.exps.filter(x => x.edition_id === id);
+  const owner = x => x.funded_by || x.edition_id;
+  const pays = D.pays.filter(x => x.edition_id === id), exps = (D.split || D.exps).filter(x => owner(x) === id), rawExps = D.exps.filter(x => x.edition_id === id);
+  const prepaid = exps.filter(x => x.edition_id !== id && x.type !== 'Frais fondateurs'), byOthers = (D.split || D.exps).filter(x => x.edition_id === id && x.funded_by && x.funded_by !== id);
   const enc = sum(pays.filter(x => !repIds.includes(x.participant_id)), x => x.eur_final);
   const attendu = sum(parts.filter(b => b.p.status !== 'Reporté'), b => b.due), reste = sum(parts, b => b.reste);
   const costs = exps.filter(x => x.type !== 'Frais fondateurs'), adv = exps.filter(x => x.type === 'Frais fondateurs');
@@ -208,13 +210,15 @@ function edStats(id, D) {
   const avY = sum(adv.filter(x => x.founder === 'Youssef'), x => x.amount_eur), avN = sum(adv.filter(x => x.founder === 'Nahed'), x => x.amount_eur), avX = sum(adv.filter(x => !x.founder), x => x.amount_eur);
   const budget = sum(D.budget.filter(b => b.edition_id === id), b => b.amount_eur);
   const pct = (N(S.settings.investissement_pct) || 0) / 100;
-  const split = res => { const invest = res > 0 ? res * pct : 0, gain = res > 0 ? res - invest : res; return { res, invest, gain, part: gain / 2, resteY: gain / 2 - avY - avX / 2, resteN: gain / 2 - avN - avX / 2 }; };
+  const prep = sum(prepaid, x => x.amount_eur);
+  /* Règle (Nahed) : ce qui est payé avec l'argent de ce bootcamp pour les suivants (pub, acomptes) est retiré ici, et compte dans l'investissement gardé */
+  const split = after => { const res = after + prep; const invest = res > 0 ? Math.max(res * pct, prep) : prep, gain = res - invest; return { res, invest, prep, gain, part: gain / 2, resteY: gain / 2 - avY - avX / 2, resteN: gain / 2 - avN - avX / 2 }; };
   const tr = (D.transfers || []).filter(t => t.edition_id === id && t.from_amount != null && t.to_amount != null);
   const fraisChange = sum(tr, t => toEur(t.from_amount, t.from_currency) - toEur(t.to_amount, t.to_currency));
   const now = split(enc - couts - fraisChange);
-  const P = postes(id, D); const coutsPrev = P.has ? Math.max(P.totPrev, couts) : couts;
+  const P = postes(id, D); const coutsPrev = P.has ? Math.max(P.totPrev - sum(byOthers, x => x.amount_eur), couts) : couts;
   const prev = split(enc + reste - coutsPrev - fraisChange);
-  return { ed, parts, active, reported, avoirs, fraisChange, pays, exps: rawExps, costs, adv, enc, attendu, reste, couts, avY, avN, avX, budget, coutsPrev, now, prev, pct };
+  return { ed, prepaid, byOthers, parts, active, reported, avoirs, fraisChange, pays, exps: rawExps, costs, adv, enc, attendu, reste, couts, avY, avN, avX, budget, coutsPrev, now, prev, pct };
 }
 /* Soldes par compte, dans la devise du compte (encaissements, dépenses, transferts) */
 function accountBalances(D, upto = null) {
@@ -314,10 +318,11 @@ function gainTable(st, title = 'Calcul du gain') {
   const row = (l, a, b, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="n">${a}</td><td class="n">${b}</td></tr>`;
   return `<div class="card"><div class="head"><h2>${title}</h2><span class="muted">Investissement gardé : ${pc} % (modifiable dans Réglages)</span></div><div class="table-wrap"><table class="gain"><thead><tr><th></th><th class="n">Aujourd’hui</th><th class="n">Si tout est payé</th></tr></thead><tbody>
   ${row('Argent encaissé (réel, après remboursements)', EUR(st.enc), EUR(st.enc + st.reste))}
-  ${row('Dépenses' + (st.budget > st.couts ? ' <span class="muted">(prévision = budget prévu)</span>' : ''), '− ' + EUR(st.couts), '− ' + EUR(st.coutsPrev))}
+  ${row('Dépenses du bootcamp' + (st.budget > st.couts ? ' <span class="muted">(prévision = budget prévu)</span>' : ''), '− ' + EUR(st.couts - g.prep), '− ' + EUR(st.coutsPrev - p.prep))}
+  ${st.byOthers && st.byOthers.length ? row(`<span class="muted">déjà payé par un bootcamp précédent, non compté ici : ${EUR(sum(st.byOthers, x => x.amount_eur))}</span>`, '', '') : ''}
   ${st.fraisChange ? row('Pertes de change et retraits <span class="muted">(calculées depuis les transferts)</span>', '− ' + EUR(st.fraisChange), '− ' + EUR(st.fraisChange)) : ''}
   ${row('<b>Résultat</b>', `<b>${EUR(g.res)}</b>`, `<b>${EUR(p.res)}</b>`, 'sep')}
-  ${row(`Investissement gardé (${pc} %)`, '− ' + EUR(g.invest), '− ' + EUR(p.invest))}
+  ${row(`Investissement gardé (${pc} %${g.prep ? `, dont ${EUR(g.prep)} déjà avancés pour les prochains bootcamps` : ''})`, '− ' + EUR(g.invest), '− ' + EUR(p.invest))}
   ${row('<b>Gain à partager</b>', `<b>${EUR(g.gain)}</b>`, `<b>${EUR(p.gain)}</b>`, 'sep')}
   ${row('Part de chacun (50/50)', EUR(g.part), EUR(p.part))}
   ${row('Youssef : déjà pris', '− ' + EUR(st.avY + st.avX / 2), '− ' + EUR(st.avY + st.avX / 2))}
